@@ -1,0 +1,100 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen if needed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Release App (Unsigned for SideStore / Sideloadly)
+        run: |
+          xcodebuild clean build \
+            -project TCLRemote.xcodeproj \
+            -scheme TCLRemote \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package .app into TCLRemote.ipa
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "TCLRemote.app" -maxdepth 1 | head -n 1)
+          echo "Found built app at: $APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry TCLRemote.ipa Payload
+          ls -lh TCLRemote.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TCLRemote-iOS-IPA
+          path: TCLRemote.ipa
+
+      - name: Publish Latest Release with IPA & SideStore Source JSON
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SIZE=$(stat -f%z TCLRemote.ipa)
+          NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          REPO="${{ github.repository }}"
+          IPA_URL="https://github.com/${REPO}/releases/download/v1.0.0/TCLRemote.ipa"
+
+          cat > altstore-source.json <<EOF
+          {
+            "name": "TCL 电视遥控器专属源",
+            "identifier": "com.xuhongnan.tclremote.source",
+            "subtitle": "专为家里 TCL 电视与 TVBox 定制的零延迟遥控器",
+            "apps": [
+              {
+                "name": "TCL遥控器",
+                "bundleIdentifier": "com.xuhongnan.tclremote",
+                "developerName": "HongnanXu",
+                "subtitle": "毫秒级局域网电视遥控 + TVBox 极速搜片",
+                "localizedDescription": "支持方向圆盘连按、触控手势板、鼠标模式、一键打开 TVBox、手机键盘直接搜电影与输入验证码。",
+                "iconURL": "https://raw.githubusercontent.com/${REPO}/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+                "versions": [
+                  {
+                    "version": "1.0.0",
+                    "date": "${NOW}",
+                    "localizedDescription": "首发版本：原生适配 TCL 6553 零延迟协议 + TVBox 9978 搜片接口，默认直连 192.168.1.69 并支持全网段自动扫描。",
+                    "downloadURL": "${IPA_URL}",
+                    "size": ${SIZE},
+                    "minOSVersion": "16.0"
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 TCLRemote.ipa altstore-source.json --clobber
+          else
+            gh release create v1.0.0 TCLRemote.ipa altstore-source.json \
+              --title "TCL 遥控器 v1.0.0 (SideStore 免签安装包)" \
+              --notes "下载 **TCLRemote.ipa** 后直接导入 SideStore / AltStore / Sideloadly 签名安装即可。"
+          fi
