@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-ipa:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,7 +18,10 @@ jobs:
       - name: Install XcodeGen if needed
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen_pkg
+            sudo cp -R /tmp/xcodegen_pkg/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+            sudo cp -R /tmp/xcodegen_pkg/xcodegen/share/xcodegen /usr/local/share/xcodegen 2>/dev/null || true
           fi
           xcodegen --version
           xcodebuild -version
